@@ -9,6 +9,7 @@ This module imports neither.
 from __future__ import annotations
 
 import pathlib
+import unicodedata
 
 from . import fsperm
 from .model import Model
@@ -24,6 +25,11 @@ _NOT_A_PRIVATE_KEY = (".pub", ".txt")
 def _public_path(private: pathlib.Path) -> pathlib.Path:
     """The path the public half of ``private`` is written to."""
     return private.with_suffix(private.suffix + ".pub")
+
+
+def _fold_filename(name: str) -> str:
+    """Compare names portably across case-insensitive and Unicode-normalizing volumes."""
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
 
 
 def _allocate(target_dir: pathlib.Path, file_base: str, used: set[pathlib.Path]) -> pathlib.Path:
@@ -43,9 +49,13 @@ def _allocate(target_dir: pathlib.Path, file_base: str, used: set[pathlib.Path])
     while True:
         candidate = target_dir / (file_base if n == 1 else f"{file_base}_{n}")
         public = _public_path(candidate)
-        if candidate not in used and public not in used and not candidate.name.endswith(_NOT_A_PRIVATE_KEY):
-            used.add(candidate)
-            used.add(public)
+        # Path equality alone is case-sensitive on POSIX, even when the underlying
+        # filesystem (e.g. default macOS APFS) is not. Reserve folded names everywhere
+        # so the export is portable, including canonical Unicode equivalents.
+        name = _fold_filename(candidate.name)
+        pair = {target_dir / name, target_dir / _fold_filename(public.name)}
+        if used.isdisjoint(pair) and not name.endswith(_NOT_A_PRIVATE_KEY):
+            used.update(pair)
             return candidate
         n += 1
 
@@ -70,7 +80,7 @@ def dump_keys(model: Model, out_dir: pathlib.Path) -> dict[str, str]:
             'Note: "not referenced" does NOT mean "not in use" - a key may well be used\n'
             "outside Termius. This tool never deletes anything; verify before you do.\n\n"
             + "\n".join(
-                f"{k.label or '(no label)'}\t{k.file_base}\tpassphrase={'yes' if k.has_passphrase else 'no'}"
+                f"{k.label or '(no label)'}\t{pathlib.Path(paths[k.id]).name}\tpassphrase={'yes' if k.has_passphrase else 'no'}"
                 for k in orphans
             )
             + "\n",

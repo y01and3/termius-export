@@ -95,6 +95,43 @@ class DumpKeysTests(unittest.TestCase):
         self.assertEqual(pathlib.Path(paths["A"]).read_text(), "PRIVATE-A\n")
         self.assertEqual(pathlib.Path(paths["B"]).read_text(), "PRIVATE-B\n")
 
+    def test_case_variants_get_distinct_files_on_every_platform(self):
+        paths, files = self._dump(
+            _key("A", "Demo", "PRIVATE-A\n", public="PUBLIC-A\n"),
+            _key("B", "demo", "PRIVATE-B\n", public="PUBLIC-B\n"),
+            _key("C", "DEMO_2", "PRIVATE-C\n"),
+        )
+        self.assertEqual(pathlib.Path(paths["A"]).name, "Demo")
+        self.assertEqual(pathlib.Path(paths["B"]).name, "demo_2")
+        self.assertEqual(pathlib.Path(paths["C"]).name, "DEMO_2_2")
+        for id in ("A", "B", "C"):
+            self.assertEqual(pathlib.Path(paths[id]).read_text(), f"PRIVATE-{id}\n")
+        self.assertIn("PUBLIC-A\n", files.values())
+        self.assertIn("PUBLIC-B\n", files.values())
+        self.assertEqual(len(files), 5)
+
+    def test_unicode_canonical_equivalents_get_distinct_files(self):
+        paths, _ = self._dump(
+            _key("A", "Caf\u00e9", "PRIVATE-A\n"),
+            _key("B", "Cafe\u0301", "PRIVATE-B\n"),
+        )
+        self.assertTrue(pathlib.Path(paths["B"]).name.endswith("_2"))
+        self.assertEqual(pathlib.Path(paths["A"]).read_text(), "PRIVATE-A\n")
+        self.assertEqual(pathlib.Path(paths["B"]).read_text(), "PRIVATE-B\n")
+
+    def test_reserved_suffixes_are_case_insensitive(self):
+        paths, files = self._dump(
+            _key("A", "deploy", "PRIVATE-A\n", public="PUBLIC-A\n"),
+            _key("B", "DEPLOY.PUB", "PRIVATE-B\n"),
+            _key("C", "README.TXT", "PRIVATE-C\n", linked=False),
+        )
+        for id in ("A", "B", "C"):
+            self.assertEqual(pathlib.Path(paths[id]).read_text(), f"PRIVATE-{id}\n")
+            self.assertFalse(pathlib.Path(paths[id]).name.casefold().endswith((".pub", ".txt")))
+        self.assertIn("PUBLIC-A\n", files.values())
+        self.assertIn("not referenced", files["README.txt"])
+        self.assertIn(pathlib.Path(paths["C"]).name, files["README.txt"])
+
     def test_a_public_key_is_written_beside_its_private_key(self):
         paths, files = self._dump(_key("A", "id_rsa", "PRIVATE-A\n", public="PUBLIC-A\n"))
         self.assertEqual(pathlib.Path(paths["A"]).name, "id_rsa")
